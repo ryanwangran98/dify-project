@@ -120,8 +120,16 @@ class MCPToolManageService:
         authed = mcp_provider.authed
 
         try:
-            with MCPClient(server_url, provider_id, tenant_id, authed=authed, for_list=True) as mcp_client:
-                tools = mcp_client.list_tools()
+            from core.mcp.mcp_client_persistent import PersistentMCPClient
+            # 使用持久化的 MCP 客户端避免每次调用都重新创建会话
+            client = PersistentMCPClient.get_client(
+                server_url, 
+                provider_id, 
+                tenant_id, 
+                authed=authed, 
+                for_list=True
+            )
+            tools = client.list_tools()
         except MCPAuthError:
             raise ValueError("Please auth the tool first")
         except MCPError as e:
@@ -243,19 +251,21 @@ class MCPToolManageService:
     @classmethod
     def _re_connect_mcp_provider(cls, server_url: str, provider_id: str, tenant_id: str):
         try:
-            with MCPClient(
+            from core.mcp.mcp_client_persistent import PersistentMCPClient
+            # 使用持久化的 MCP 客户端避免每次调用都重新创建会话
+            client = PersistentMCPClient.get_client(
                 server_url,
                 provider_id,
                 tenant_id,
                 authed=False,
                 for_list=True,
-            ) as mcp_client:
-                tools = mcp_client.list_tools()
-                return {
-                    "authed": True,
-                    "tools": json.dumps([tool.model_dump() for tool in tools]),
-                    "encrypted_credentials": "{}",
-                }
+            )
+            tools = client.list_tools()
+            return {
+                "authed": True,
+                "tools": json.dumps([tool.model_dump() for tool in tools]),
+                "encrypted_credentials": "{}",
+            }
         except MCPAuthError:
             return {"authed": False, "tools": "[]", "encrypted_credentials": "{}"}
         except MCPError as e:

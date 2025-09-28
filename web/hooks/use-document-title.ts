@@ -15,7 +15,7 @@ export default function useDocumentTitle(title: string) {
       favicon = systemFeatures.branding.favicon
     }
     else {
-      titleStr = `${prefix}Dify`
+      titleStr = `${prefix}Aimite`
       favicon = `${basePath}/favicon.ico`
     }
   }

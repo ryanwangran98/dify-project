@@ -45,9 +45,11 @@ class MCPTool(Tool):
         message_id: Optional[str] = None,
     ) -> Generator[ToolInvokeMessage, None, None]:
         from core.tools.errors import ToolInvokeError
+        from core.mcp.mcp_client_persistent import PersistentMCPClient
 
         try:
-            with MCPClient(
+            # 使用持久化的 MCP 客户端避免每次调用都重新创建会话
+            client = PersistentMCPClient.get_client(
                 self.server_url,
                 self.provider_id,
                 self.tenant_id,
@@ -55,9 +57,9 @@ class MCPTool(Tool):
                 headers=self.headers,
                 timeout=self.timeout,
                 sse_read_timeout=self.sse_read_timeout,
-            ) as mcp_client:
-                tool_parameters = self._handle_none_parameter(tool_parameters)
-                result = mcp_client.invoke_tool(tool_name=self.entity.identity.name, tool_args=tool_parameters)
+            )
+            tool_parameters = self._handle_none_parameter(tool_parameters)
+            result = client.invoke_tool(tool_name=self.entity.identity.name, tool_args=tool_parameters)
         except MCPAuthError as e:
             raise ToolInvokeError("Please auth the tool first") from e
         except MCPConnectionError as e:

@@ -293,6 +293,26 @@ class FunctionCallAgentRunner(BaseAgentRunner):
                 self.queue_manager.publish(
                     QueueAgentThoughtEvent(agent_thought_id=agent_thought_id), PublishFrom.APPLICATION_MANAGER
                 )
+                
+                # 将每个工具的结果单独保存到记忆
+                for tool_response in tool_responses:
+                    tool_name = tool_response["tool_call_name"]
+                    tool_response_content = tool_response["tool_response"]
+                    
+                    # 找到对应的工具调用参数
+                    tool_input = {}
+                    for tool_call_id, tool_call_name, tool_call_args in tool_calls:
+                        if tool_call_name == tool_name:
+                            tool_input = tool_call_args
+                            break
+                    
+                    # 将工具结果保存到记忆
+                    self._save_tool_result_to_memory(
+                        tool_name=tool_name,
+                        tool_input=tool_input,
+                        tool_result=str(tool_response_content),
+                        tool_observation=tool_response_content
+                    )
 
             # update prompt tool
             for prompt_tool in prompt_messages_tools:

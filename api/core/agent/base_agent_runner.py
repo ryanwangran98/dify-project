@@ -15,6 +15,8 @@ from core.app.entities.app_invoke_entities import (
     ModelConfigWithCredentialsEntity,
 )
 from core.callback_handler.agent_tool_callback_handler import DifyAgentCallbackHandler
+from core.app.entities.queue_entities import QueueAgentThoughtEvent
+from core.app.apps.base_app_queue_manager import PublishFrom
 from core.callback_handler.index_tool_callback_handler import DatasetIndexToolCallbackHandler
 from core.file import file_manager
 from core.memory.token_buffer_memory import TokenBufferMemory
@@ -406,6 +408,38 @@ class BaseAgentRunner(AppRunner):
         db.session.commit()
         db.session.close()
 
+    def _save_tool_result_to_memory(self, tool_name: str, tool_input: dict, tool_result: str, 
+                                  tool_observation: str | dict) -> None:
+        """
+        将工具调用结果保存为独立的消息，以便在多轮对话中保留
+        """
+        try:
+            # 创建一个新的agent thought来存储工具结果
+            tool_result_thought = MessageAgentThought(
+                message_id=self.message.id,
+                thought=f"工具 {tool_name} 的执行结果",
+                tool=tool_name,
+                tool_input=json.dumps(tool_input, ensure_ascii=False),
+                observation=tool_observation if isinstance(tool_observation, str) 
+                           else json.dumps(tool_observation, ensure_ascii=False),
+                answer=f"工具执行结果: {tool_result}",
+                position=self.agent_thought_count + 1,
+            )
+            db.session.add(tool_result_thought)
+            db.session.commit()
+            
+            # 发布工具结果保存事件
+            self.queue_manager.publish(QueueAgentThoughtEvent(
+                agent_thought_id=tool_result_thought.id,
+                event="tool_result_saved",
+                message_id=self.message.id,
+            ), PublishFrom.APPLICATION_MANAGER)
+            
+        except Exception as e:
+            logger.warning(f"Failed to save tool result to memory: {e}")
+        finally:
+            db.session.close()
+
     def organize_agent_history(self, prompt_messages: list[PromptMessage]) -> list[PromptMessage]:
         """
         Organize agent history
@@ -482,6 +516,38 @@ class BaseAgentRunner(AppRunner):
                                 *tool_call_response,
                             ]
                         )
+                        
+                        # 添加工具结果的详细内容作为独立消息
+                        if agent_thought.observation:
+                            try:
+                                observation_data = json.loads(agent_thought.observation)
+                                if isinstance(observation_data, dict):
+                                    # 处理网页抓取工具的结果
+                                    if "content" in observation_data or "markdown" in observation_data:
+                                        content = observation_data.get("content") or observation_data.get("markdown", "")
+                                        if content and len(content.strip()) > 0:
+                                            result.append(
+                                                AssistantPromptMessage(
+                                                    content=f"工具 {tool} 返回的内容：\n{content[:1000]}..." if len(content) > 1000 
+                                                           else f"工具 {tool} 返回的内容：\n{content}"
+                                                )
+                                            )
+                                    elif "text" in observation_data:
+                                        text_content = observation_data["text"]
+                                        if text_content and len(text_content.strip()) > 0:
+                                            result.append(
+                                                AssistantPromptMessage(
+                                                    content=f"工具执行结果：\n{text_content}"
+                                                )
+                                            )
+                            except (json.JSONDecodeError, KeyError):
+                                # 如果不是JSON格式，直接添加观察结果
+                                if agent_thought.observation and len(agent_thought.observation.strip()) > 0:
+                                    result.append(
+                                        AssistantPromptMessage(
+                                            content=f"工具 {tool} 执行结果：\n{agent_thought.observation}"
+                                        )
+                                    )
                     if not tools:
                         result.append(AssistantPromptMessage(content=agent_thought.thought))
             else:
